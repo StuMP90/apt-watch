@@ -41,10 +41,18 @@ for p in sudo wget rsync less unzip tar gzip openssh-client libexpat1 bzip2 cpio
 	rel=$(apt-cache madison "$p" | awk -F' [|] ' -v s=" $codename/" 'index($3, s) {print $2; exit}')
 	[ -n "$sec" ] && [ -n "$rel" ] || continue
 	dpkg --compare-versions "$rel" lt "$sec" || continue
-	if apt-get install -y -qq --allow-downgrades --no-install-recommends "$p=$rel" >/dev/null 2>&1; then
-		echo "$p $rel $sec" >/out/picked
-		break
-	fi
+	apt-get install -y -qq --allow-downgrades --no-install-recommends "$p=$rel" >/dev/null 2>&1 || continue
+	# aptwatch judges CVEs by the newest installed version of each source,
+	# so no other binary from the same source may be newer: a metapackage's
+	# dependencies, for one, install at the fixed version.
+	src=$(dpkg-query -W -f '${source:Package}' "$p")
+	srcver=$(dpkg-query -W -f '${source:Version}' "$p")
+	newer=$(dpkg-query -W -f '${source:Package} ${source:Version} ${Package}\n' | while read -r s v b; do
+		if [ "$s" = "$src" ] && dpkg --compare-versions "$v" gt "$srcver"; then echo "$b"; fi
+	done)
+	[ -z "$newer" ] || continue
+	echo "$p $rel $sec" >/out/picked
+	break
 done
 [ -s /out/picked ] || { echo "no package with an older release version found" >&2; exit 1; }
 
